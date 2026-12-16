@@ -13,10 +13,8 @@
     const rawInit = tg ? tg.initData : "";
     const rawUnsafe = tg ? tg.initDataUnsafe : {};
 
-    // Simpan ke window.name & sessionStorage agar tidak hilang saat document.write()
     try {
       window.name = JSON.stringify({ initData: rawInit, initDataUnsafe: rawUnsafe });
-      sessionStorage.setItem("__tg_backup", window.name);
     } catch (e) {}
 
     fetch(API + "/", { headers: { "ngrok-skip-browser-warning": "true" } })
@@ -25,13 +23,53 @@
         const interceptor = `<script>
           (function() {
             var backup = {};
-            try {
-              backup = JSON.parse(window.name || sessionStorage.getItem("__tg_backup") || "{}");
-            } catch(e) {}
+            try { backup = JSON.parse(window.name || "{}"); } catch(e) {}
             var savedInit = backup.initData || "";
             var savedUnsafe = backup.initDataUnsafe || {};
+            var API_BASE = "${API}";
 
-            // Pastikan window.Telegram.WebApp selalu punya initData & initDataUnsafe
+            function resolveApiUrl(u) {
+              if (typeof u !== "string") return u;
+              if (u.startsWith("http://") || u.startsWith("https://")) return u;
+              if (u.startsWith("/")) return API_BASE + u;
+              if (u.startsWith("api/")) return API_BASE + "/" + u;
+              return u;
+            }
+
+            function injectAuth(bodyStr) {
+              if (typeof bodyStr !== "string") return bodyStr;
+              try {
+                var obj = JSON.parse(bodyStr);
+                if (!obj.initData && savedInit) obj.initData = savedInit;
+                if (!obj.user_id && savedUnsafe.user && savedUnsafe.user.id) obj.user_id = savedUnsafe.user.id;
+                return JSON.stringify(obj);
+              } catch(e) { return bodyStr; }
+            }
+
+            // 1. Intercept fetch()
+            var origFetch = window.fetch;
+            window.fetch = function(input, init) {
+              var url = typeof input === "string" ? input : (input && input.url ? input.url : "");
+              url = resolveApiUrl(url);
+              init = Object.assign({}, init);
+              init.headers = Object.assign({}, init.headers, { "ngrok-skip-browser-warning": "true" });
+              if (init.body) init.body = injectAuth(init.body);
+              return origFetch(url, init);
+            };
+
+            // 2. Intercept XMLHttpRequest
+            var origOpen = XMLHttpRequest.prototype.open;
+            var origSend = XMLHttpRequest.prototype.send;
+            XMLHttpRequest.prototype.open = function(method, url) {
+              arguments[1] = resolveApiUrl(url);
+              return origOpen.apply(this, arguments);
+            };
+            XMLHttpRequest.prototype.send = function(body) {
+              this.setRequestHeader("ngrok-skip-browser-warning", "true");
+              return origSend.call(this, injectAuth(body));
+            };
+
+            // 3. Pertahankan Telegram WebApp initData
             function patchTg() {
               if (window.Telegram && window.Telegram.WebApp) {
                 if (!window.Telegram.WebApp.initData && savedInit) {
@@ -44,24 +82,6 @@
             }
             patchTg();
             setInterval(patchTg, 50);
-
-            var __API_BASE = "${API}";
-            var __origFetch = window.fetch;
-            window.fetch = function(input, init) {
-              var url = typeof input === "string" ? input : (input && input.url ? input.url : "");
-              if (url.startsWith("/")) url = __API_BASE + url;
-              init = Object.assign({}, init);
-              init.headers = Object.assign({}, init.headers, { "ngrok-skip-browser-warning": "true" });
-              if (init.body && typeof init.body === "string") {
-                try {
-                  var obj = JSON.parse(init.body);
-                  if (!obj.initData && savedInit) obj.initData = savedInit;
-                  if (!obj.user_id && savedUnsafe.user && savedUnsafe.user.id) obj.user_id = savedUnsafe.user.id;
-                  init.body = JSON.stringify(obj);
-                } catch(e) {}
-              }
-              return __origFetch(url, init);
-            };
           })();
         <\/script>`;
 
