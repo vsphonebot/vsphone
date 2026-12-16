@@ -10,48 +10,62 @@
   <script>
     const API = "https://shriek-dense-property.ngrok-free.dev";
     const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-    const savedInitData = tg ? tg.initData : "";
-    const savedUser = (tg && tg.initDataUnsafe) ? tg.initDataUnsafe.user : null;
+    const rawInit = tg ? tg.initData : "";
+    const rawUnsafe = tg ? tg.initDataUnsafe : {};
+
+    // Simpan ke window.name & sessionStorage agar tidak hilang saat document.write()
+    try {
+      window.name = JSON.stringify({ initData: rawInit, initDataUnsafe: rawUnsafe });
+      sessionStorage.setItem("__tg_backup", window.name);
+    } catch (e) {}
 
     fetch(API + "/", { headers: { "ngrok-skip-browser-warning": "true" } })
       .then(r => r.text())
       .then(html => {
         const interceptor = `<script>
-          window.__SAVED_INIT_DATA = ${JSON.stringify(savedInitData)};
-          window.__SAVED_USER = ${JSON.stringify(savedUser)};
-          const __API_BASE = "${API}";
-          const __origFetch = window.fetch;
-          window.fetch = function(input, init) {
-            let url = typeof input === "string" ? input : (input && input.url ? input.url : "");
-            if (url.startsWith("/")) url = __API_BASE + url;
-            init = Object.assign({}, init);
-            init.headers = Object.assign({}, init.headers, { "ngrok-skip-browser-warning": "true" });
-            if (init.body && typeof init.body === "string") {
-              try {
-                let obj = JSON.parse(init.body);
-                if (!obj.initData && window.__SAVED_INIT_DATA) obj.initData = window.__SAVED_INIT_DATA;
-                if (!obj.user_id && window.__SAVED_USER && window.__SAVED_USER.id) obj.user_id = window.__SAVED_USER.id;
-                init.body = JSON.stringify(obj);
-              } catch(e) {}
-            }
-            return __origFetch(url, init);
-          };
-          window.addEventListener("error", function(ev) {
-            const el = document.getElementById("statusBadge") || document.body;
-            if (el) el.innerText = "JS Error: " + ev.message;
-          });
-        <\/script>`;
+          (function() {
+            var backup = {};
+            try {
+              backup = JSON.parse(window.name || sessionStorage.getItem("__tg_backup") || "{}");
+            } catch(e) {}
+            var savedInit = backup.initData || "";
+            var savedUnsafe = backup.initDataUnsafe || {};
 
-        const triggerReady = `<script>
-          setTimeout(function() {
-            document.dispatchEvent(new Event("DOMContentLoaded"));
-            window.dispatchEvent(new Event("load"));
-          }, 50);
+            // Pastikan window.Telegram.WebApp selalu punya initData & initDataUnsafe
+            function patchTg() {
+              if (window.Telegram && window.Telegram.WebApp) {
+                if (!window.Telegram.WebApp.initData && savedInit) {
+                  try { Object.defineProperty(window.Telegram.WebApp, "initData", { get: function() { return savedInit; } }); } catch(e) {}
+                }
+                if ((!window.Telegram.WebApp.initDataUnsafe || !window.Telegram.WebApp.initDataUnsafe.user) && savedUnsafe.user) {
+                  try { Object.defineProperty(window.Telegram.WebApp, "initDataUnsafe", { get: function() { return savedUnsafe; } }); } catch(e) {}
+                }
+              }
+            }
+            patchTg();
+            setInterval(patchTg, 50);
+
+            var __API_BASE = "${API}";
+            var __origFetch = window.fetch;
+            window.fetch = function(input, init) {
+              var url = typeof input === "string" ? input : (input && input.url ? input.url : "");
+              if (url.startsWith("/")) url = __API_BASE + url;
+              init = Object.assign({}, init);
+              init.headers = Object.assign({}, init.headers, { "ngrok-skip-browser-warning": "true" });
+              if (init.body && typeof init.body === "string") {
+                try {
+                  var obj = JSON.parse(init.body);
+                  if (!obj.initData && savedInit) obj.initData = savedInit;
+                  if (!obj.user_id && savedUnsafe.user && savedUnsafe.user.id) obj.user_id = savedUnsafe.user.id;
+                  init.body = JSON.stringify(obj);
+                } catch(e) {}
+              }
+              return __origFetch(url, init);
+            };
+          })();
         <\/script>`;
 
         let patched = html.replace("<head>", "<head>" + interceptor);
-        patched = patched.replace("</body>", triggerReady + "</body>");
-
         document.open();
         document.write(patched);
         document.close();
