@@ -9,8 +9,9 @@
   <div id="loading">Memuat VSPhone Panel...</div>
   <script>
     const API = "https://shriek-dense-property.ngrok-free.dev";
-    const savedInitData = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp.initData : "";
-    const savedUser = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe) ? window.Telegram.WebApp.initDataUnsafe.user : null;
+    const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+    const savedInitData = tg ? tg.initData : "";
+    const savedUser = (tg && tg.initDataUnsafe) ? tg.initDataUnsafe.user : null;
 
     fetch(API + "/", { headers: { "ngrok-skip-browser-warning": "true" } })
       .then(r => r.text())
@@ -24,8 +25,7 @@
             let url = typeof input === "string" ? input : (input && input.url ? input.url : "");
             if (url.startsWith("/")) url = __API_BASE + url;
             init = Object.assign({}, init);
-            // Gunakan Simple Request (text/plain, tanpa custom header) agar tidak memicu OPTIONS yang diblokir Ngrok Free
-            init.headers = { "Content-Type": "text/plain;charset=UTF-8" };
+            init.headers = Object.assign({}, init.headers, { "ngrok-skip-browser-warning": "true" });
             if (init.body && typeof init.body === "string") {
               try {
                 let obj = JSON.parse(init.body);
@@ -36,8 +36,22 @@
             }
             return __origFetch(url, init);
           };
+          window.addEventListener("error", function(ev) {
+            const el = document.getElementById("statusBadge") || document.body;
+            if (el) el.innerText = "JS Error: " + ev.message;
+          });
         <\/script>`;
-        const patched = html.replace("<head>", "<head>" + interceptor);
+
+        const triggerReady = `<script>
+          setTimeout(function() {
+            document.dispatchEvent(new Event("DOMContentLoaded"));
+            window.dispatchEvent(new Event("load"));
+          }, 50);
+        <\/script>`;
+
+        let patched = html.replace("<head>", "<head>" + interceptor);
+        patched = patched.replace("</body>", triggerReady + "</body>");
+
         document.open();
         document.write(patched);
         document.close();
