@@ -9,15 +9,42 @@
   <div id="loading">Memuat VSPhone Panel...</div>
   <script>
     const API = "https://shriek-dense-property.ngrok-free.dev";
+    const savedInitData = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp.initData : "";
+    const savedUser = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe) ? window.Telegram.WebApp.initDataUnsafe.user : null;
+
     fetch(API + "/", { headers: { "ngrok-skip-browser-warning": "true" } })
       .then(r => r.text())
       .then(html => {
-        const fixed = html.replace(/fetch\((['"`])\/api\//g, `fetch($1${API}/api/`);
+        const interceptor = `<script>
+          window.__SAVED_INIT_DATA = ${JSON.stringify(savedInitData)};
+          window.__SAVED_USER = ${JSON.stringify(savedUser)};
+          const __API_BASE = "${API}";
+          const __origFetch = window.fetch;
+          window.fetch = function(input, init) {
+            let url = typeof input === "string" ? input : (input && input.url ? input.url : "");
+            if (url.startsWith("/")) url = __API_BASE + url;
+            init = Object.assign({}, init);
+            // Gunakan Simple Request (text/plain, tanpa custom header) agar tidak memicu OPTIONS yang diblokir Ngrok Free
+            init.headers = { "Content-Type": "text/plain;charset=UTF-8" };
+            if (init.body && typeof init.body === "string") {
+              try {
+                let obj = JSON.parse(init.body);
+                if (!obj.initData && window.__SAVED_INIT_DATA) obj.initData = window.__SAVED_INIT_DATA;
+                if (!obj.user_id && window.__SAVED_USER && window.__SAVED_USER.id) obj.user_id = window.__SAVED_USER.id;
+                init.body = JSON.stringify(obj);
+              } catch(e) {}
+            }
+            return __origFetch(url, init);
+          };
+        <\/script>`;
+        const patched = html.replace("<head>", "<head>" + interceptor);
         document.open();
-        document.write(fixed);
+        document.write(patched);
         document.close();
       })
-      .catch(e => { document.getElementById("loading").innerText = "Gagal terhubung ke server: " + e; });
+      .catch(e => {
+        document.getElementById("loading").innerText = "Gagal terhubung ke server: " + e;
+      });
   </script>
 </body>
 </html>
